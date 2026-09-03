@@ -194,20 +194,22 @@ graph TB
 
 ---
 
-## 2. Container Responsibilities at a Glance
+### 2. Container Responsibilities & Language Specialties
 
-| # | Container | Image Base | Exposed Port | Primary Role |
+To maximize performance, memory safety, and ecosystem leverage, the architecture employs a polyglot microservices strategy. Each container is built in the programming language best suited to its specific mathematical, networking, or I/O responsibilities.
+
+| # | Container | Primary Language / Stack | Exposed Port | Reason for Language Choice |
 |---|---|---|---|---|
-| 1 | `frontend` | `node:20-alpine` | `:3000` ✅ public | Next.js 14 + Tauri UI — all user-facing views |
-| 2 | `langgraph-engine` | `python:3.11-slim` | `:8000` ✅ public | **Central brain** — 7-node LangGraph quantum state machine |
-| 3 | `quantum-gateway` | `python:3.11-slim` | `:8001` 🔒 internal | FastAPI router & schema enforcer for all QML prediction endpoints |
-| 4 | `preprocessor` | `python:3.11-slim` | `:8003` 🔒 internal | KNN imputation, β-VAE disentangler, pathway decomposer, ClinVar bypass |
-| 5 | `qml-engine` | `python:3.11 + torch + pennylane` | none 🔒 | VQC, QSVM, HQNN (v2), Classical Baselines, Cq calculator |
-| 6 | `qpu-abstraction` | `python:3.11 + pennylane-lightning` | none 🔒 | Deterministic telemetry → local C++ sim OR cloud QPU |
-| 7 | `crispr-engine` | `python:3.11 + torch` | `:8002` 🔒 internal | **Standalone microservice — built from `EDI-CRISPR-Therapeutic` repo.** 3-tier gRNA design pipeline: Quantum Kernel Ranker + Neural Surrogate + optional VQE. Called via HTTP by `TherapeuticHandoffClient` in `langgraph-engine`. |
-| 8 | `bioinformatics-mcp` | `python:3.11-slim` | `:8004` 🔒 internal | MCP server — bio tools + quantum circuit tools + ClinVar lookup *(port updated: was :8002, moved to :8004 to free port for crispr-engine)* |
-| 9 | `database` | `postgres:16-alpine` | `:5432` 🔒 internal | Durable storage — runs, benchmarks, gRNA records |
-| 10 | `redis-cache` | `redis:7-alpine` | `:6379` 🔒 internal | State store, async job queue (3 lanes: URGENT/STANDARD/BACKGROUND), SSE streams, PAM gene cache (24h TTL) |
+| 1 | `frontend` | **TypeScript** (Next.js) + **Rust** (Tauri) | `:3000` ✅ public | TypeScript dominates React UI ecosystems. Rust (via Tauri) provides a memory-safe, ultra-lightweight OS-native desktop shell. |
+| 2 | `langgraph-engine` | **Python 3.11** (LangGraph / FastAPI) | `:8000` ✅ public | Python is the industry standard for LLM orchestration (LangChain/LangGraph) and complex state machine logic. |
+| 3 | `quantum-gateway` | **Go (Golang)** (Fiber or Gin) | `:8001` 🔒 internal | Go is the undisputed king of high-throughput, low-latency API gateways and reverse proxies. It handles massive concurrent HTTP requests with minimal memory overhead via Goroutines. |
+| 4 | `preprocessor` | **Python 3.11** (Pandas / scikit-learn) | `:8003` 🔒 internal | Python's data science ecosystem (Pandas/NumPy) is required for efficient KNN imputation and VAE matrix math. |
+| 5 | `qml-engine` | **Python 3.11** (PyTorch / PennyLane) | none 🔒 | Deep learning (PyTorch) and quantum machine learning (PennyLane) strictly require Python bindings. |
+| 6 | `qpu-abstraction` | **C++** (via Python bindings) | none 🔒 | The PennyLane-Lightning simulator is written in C++ (AVX-512 vectorization) to achieve <50ms bare-metal circuit simulation latency. |
+| 7 | `crispr-engine` | **Python 3.11** (PyTorch / FastAPI) | `:8002` 🔒 internal | Built from `SchrodingTx` repo. Python is required to run the Neural Surrogate (`.pt` PyTorch models) and deep learning Repair Outcome Predictors. |
+| 8 | `bioinformatics-mcp` | **Python 3.11** (Biopython / MCP) | `:8004` 🔒 internal | Biopython provides the most mature parsers and tools for NCBI/Entrez sequence fetching. |
+| 9 | `database` | **C** (PostgreSQL) | `:5432` 🔒 internal | Durable storage — runs, benchmarks, gRNA records |
+| 10 | `redis-cache` | **C** (Redis) | `:6379` 🔒 internal | State store, async job queue (3 lanes), PAM gene cache |
 | — | `crispr-data-vol` | Named Volume | — | Zero-copy shared file bus for genomic data & model weights |
 
 **Phase 1 additions** (Doc 13 enterprise patterns — additive, do not break Phase 0):
