@@ -47,14 +47,14 @@ graph TB
             LG_CORE["🧠 LangGraph 7-Node Quantum State Machine\n────────────────────────────────\nlanggraph_qml.py  ·  main.py\n• FastAPI async task queue  • CORS middleware\n• Pydantic v2 validation  • STATE_CHECKPOINT_DB\n• Case-Based Meta-Routing Brain (Node 2)\n• Detect-to-Treat Bridge (Node 7)\n• SQLAlchemy ORM  · Redis-py client"]
         end
 
-        subgraph QUANTUM_GW_SVC["Container: quantum-gateway  ·  python:3.11-slim  ·  :8001 (internal)"]
-            QGW["🔀 QML Model Gateway  (FastAPI)\n────────────────────────────────\ngateway.py  /  quantum_routes.py\nEndpoints:\n• GET  /health\n• POST /predict/activity       ← On-target cleavage efficiency\n• POST /api/quantum/ingest     ← Multi-modal data validation\n• POST /api/quantum/train      ← Async hybrid training job\n• POST /api/quantum/predict    ← Fast inference + Cq score\n• POST /api/quantum/circuit/inspect\n• POST /api/quantum/explain    ← Lazy Q-XAI (on-demand)\n• POST /api/quantum/benchmark/run"]
+        subgraph QUANTUM_GW_SVC["Container: quantum-gateway  ·  Go 1.22 (Fiber)  ·  :8001 (internal)  ·  ~12 MB image"]
+            QGW["🔀 QML Model Gateway  (Go / Fiber)\n────────────────────────────────\nmain.go · routes/quantum_routes.go\nMiddleware Stack (per-request):\n① Rate Limiter  — sliding-window, per-IP, 60 req/min\n② Schema Validator — edge JSON validation, 422 on malformed body\n③ Circuit Breaker — 3-state (Closed/Open/Half-Open) per upstream\n④ fasthttp Proxy — raw TCP byte forwarding to langgraph/qml-engine\nEndpoints:\n• GET  /health                    ← gateway self-health + CB status\n• POST /api/quantum/ingest        ← multi-modal data ingestion\n• POST /api/quantum/predict       ← 202 async start + task_id\n• GET  /api/quantum/predict/:id   ← poll pipeline status\n• GET  /api/quantum/stream/:id    ← SSE real-time progress\n• POST /api/quantum/train         ← async QML training job\n• POST /api/quantum/explain       ← lazy Q-XAI (on-demand)\n• POST /api/quantum/benchmark/run ← QML vs Classical comparison\n• POST /api/quantum/circuit/inspect ← QASM validation + SVG\n• POST /predict/activity          ← on-target cleavage efficiency"]
         end
 
         subgraph PREPROC_SVC["Container: preprocessor  ·  python:3.11-slim  ·  :8003 (internal)"]
-            PP_KNN["🧹 IngestionAgent Preprocessor\n• KNN missing value imputation\n• Winsorization outlier capping\n• Z-score normalization → angles in [-π, π]"]
-            PP_VAE["🧬 β-VAE Disentangler  (β = 4.0)\n• Separates multi-morbidity signals\n• Produces orthogonal latent space\n  z = [z_cardio, z_oncology]\n• Prevents cross-pathway contamination"]
-            PP_PATH["🔬 Biological Pathway Decomposer\n(KEGG / Reactome)\n• Groups 20,530 genes into 4 pathways\n• One pathway score → one qubit pair\n• ClinVar Bypass: Δθ = +π/2 on\n  known pathogenic variants"]
+            PP_KNN["🧹 Stage 1 — KNN Imputer\npipeline/imputer.py\n• Ring buffer (512 samples/modality) for cohort stats\n• WDBC reference medians for cold-start\n• Inverse-distance weighted k=5 neighbour fill\n• Flags all imputed fields in response"]
+            PP_VAE["🧬 Stage 3 — β-VAE Disentangler  (β = 4.0)\npipeline/vae.py\n• FC Encoder → μ, log σ² → reparameterise\n• Separates multi-morbidity latent codes\n  z = [z_cardio, z_oncology, z_neuro, ...]\n• Reconstruction loss → anomaly score proxy\n• Lazy torch import — graceful fallback"]
+            PP_PATH["🔬 Stage 4 — Biological Pathway Decomposer\npipeline/pathway_decomposer.py (KEGG/Reactome)\n• Groups genes into 4 pathways → 4 qubit pairs\n• DNA Repair → Qubits 0–1\n• Cell Cycle  → Qubits 2–3\n• Growth Sig. → Qubits 4–5\n• Apoptosis   → Qubits 6–7\n• ClinVar Bypass: Δθ = +π/2 on pathogenic variants"]
         end
 
         subgraph QML_ENGINE_SVC["Container: qml-engine  ·  python:3.11 + torch + pennylane  ·  Internal"]
@@ -96,7 +96,7 @@ graph TB
             CR_API -.->|"POST /quantum-refine (lazy)"| TIER3
         end
 
-        subgraph MCP_SVC["Container: bioinformatics-mcp  ·  python:3.11-slim  ·  :8002 (internal)"]
+        subgraph MCP_SVC["Container: bioinformatics-mcp  ·  python:3.11-slim  ·  :8004 (internal)"]
             MCP["🧪 Bioinformatics MCP Server\n────────────────────────────────\nbioinformatics_mcp_server.py\nBio Tools:\n• find_pam_sites\n• calculate_gc_content\n• fetch_ncbi_sequence\nQuantum Tools:\n• encode_quantum_state\n• generate_circuit_diagram  (QASM + SVG)\n• compute_quantum_kernel\n• calc_qfi_metric           (QFIM barren plateau)\n\n⚠️ Bypasses LLM biological safety filters\n   via strict structural tool execution"]
         end
 
@@ -501,10 +501,276 @@ Internet / Hospital LAN / Clinic WiFi
 
 ---
 
+## 6b. Container Deep-Dive: `quantum-gateway` (Go / Fiber)
+
+> [!IMPORTANT]
+> This container is the **sole public entry point for all QML traffic**. Neither the `qml-engine` nor the `langgraph-engine` is reachable without passing through this gateway. It is written in **Go 1.22 with the Fiber framework** — chosen because Go Goroutines make it trivially cheap to handle thousands of concurrent connections at sub-millisecond overhead, something that is impossible with Python's GIL.
+
+### Why Go Instead of Python?
+
+| Concern | Python (FastAPI) | Go (Fiber) |
+|---|---|---|
+| **Concurrency model** | Thread-per-request blocked by GIL | True Goroutines — 2 KB stack, millions concurrent |
+| **Cold-start latency** | ~2–4 s (loading NumPy/torch imports) | ~10 ms (static binary) |
+| **Final Docker image size** | ~800 MB (python-slim + deps) | ~12 MB (scratch + binary) |
+| **CPU overhead per request** | ~0.5ms Python interpreter overhead | ~0.02ms — bare metal |
+| **Memory per idle connection** | ~2 MB per thread | ~8 KB per Goroutine |
+
+At 1,200 concurrent patient evals/min, Go handles the fan-in with virtually zero memory pressure.
+
+### Middleware Stack (applied to every request in order)
+
+```
+Incoming HTTP request
+        │
+        ▼ ① recover.New()         — panic → 500, never crash the process
+        │
+        ▼ ② requestid.New()       — attach X-Request-ID for log correlation
+        │
+        ▼ ③ logger.New()          — structured access log (latency, IP, status)
+        │
+        ▼ ④ compress.New()        — Brotli/gzip response compression
+        │
+        ▼ ⑤ cors.New()            — restrict to frontend + langgraph-engine origins
+        │
+        ▼ ⑥ NewRateLimiter()      — sliding-window, per-IP, 60 req/min
+        │                            X-RateLimit-* headers on every response
+        │
+        ▼ ⑦ ValidateXxxRequest()  — per-route JSON schema validation
+        │                            returns 422 + FieldError list on failure
+        │                            stores cleaned body in fiber.Ctx locals
+        │
+        ▼ ⑧ Guard(CircuitBreaker) — 3-state breaker per upstream
+        │                            CLOSED → allow | OPEN → 503 fail-fast
+        │                            HALF-OPEN → probe, then close/re-open
+        │
+        ▼ ⑨ proxy.Do()            — fasthttp raw TCP forward to upstream
+                                     (validated body replaces original body)
+```
+
+### File Structure
+
+```
+backend/quantum-gateway/
+├── main.go                      Boot sequence: config → logger → Fiber → routes → listen
+├── go.mod                       Go module manifest (Fiber v2, zap, fasthttp)
+├── Dockerfile                   Multi-stage: golang:1.22-alpine builder → scratch runtime
+├── .env.example                 All configurable knobs with sane defaults
+├── config/
+│   └── config.go                Typed config struct — reads from env, never hardcodes
+├── middleware/
+│   ├── ratelimit.go             Per-IP sliding-window rate limiter (sync.Map, zero deps)
+│   ├── circuitbreaker.go        3-state CB with RWMutex — one instance per upstream
+│   └── validate.go              Schema structs + per-route validation middleware factories
+├── proxy/
+│   └── proxy.go                 fasthttp-backed reverse proxy — forwards cleaned bodies
+└── routes/
+    └── quantum_routes.go        Route table wiring validation + CB + proxy for every endpoint
+```
+
+### Circuit Breaker Behaviour
+
+```
+              consecutive_failures >= threshold (default: 5)
+CLOSED ──────────────────────────────────────────────────────▶ OPEN
+                                                                  │
+              upstream is silent for timeout (default: 30s)       │
+◀─────────────────────────────────────────────────────────────────┘
+HALF-OPEN (let one probe request through)
+      │
+      ├── probe succeeds ──▶ CLOSED (reset failures to 0)
+      └── probe fails    ──▶ OPEN   (restart timeout)
+```
+
+When OPEN, the gateway returns `503 Service Unavailable` with `{"error": "upstream_unavailable"}` instantly — no connection is attempted and no thread is blocked.
+
+---
+
+## 6c. Container Deep-Dive: `langgraph-engine` (Python 3.11)
+
+> [!IMPORTANT]
+> This is the **brain** of SchrodingDx. It receives all clinical feature maps from the quantum-gateway and runs them through the 7-node quantum state machine. It is the **only container with network access to the crispr-engine** (Node 7 therapeutic handoff).
+
+### What This Container Does
+
+The `langgraph-engine` runs a fully async 7-node LangGraph state machine (`langgraph_qml.py`) that transforms raw clinical feature data into a final malignancy probability, a quantum confidence score (Cq), and — when appropriate — a CRISPR therapeutic gRNA design request.
+
+### Node-by-Node Breakdown
+
+| Node | Name | Time | What It Does |
+|---|---|---|---|
+| 1 | **IngestionAgent** | ~12ms | Pydantic schema quarantine → KNN imputation → Winsorization ±4σ → Z-score → arctan angular encoding |
+| 2 | **MetaRoutingBrain** | ~5ms | Mahalanobis distance proxy → Case A/B/C routing → `n_qubits = clip(⌈log₂(EffDim)⌉, 4, 12)` → 4 pathway scores → ClinVar +π/2 bypass |
+| 3 | **QuantumEncodingAgent** | ~5ms | Angle Embedding (EHR data) or ZZ-Feature Map (RNA-seq) → QASM 3.0 string → shared volume `/data/qasm/` |
+| 4 | **HybridExecutionAgent** | ~45ms | 4 telemetry checks (TCP, queue depth, gate error, faulty qubits) → cloud QPU or `pennylane-lightning` C++ fallback |
+| 5 | **QXaiAgent** | ~1ms | Fast Cq = Tr(ρ²) × |⟨Z⟩| always; lazy parameter-shift gradients on `/api/quantum/explain` only |
+| 6 | **BenchmarkOrchestrator** | ~15ms | XGBoost + RF in parallel → Cq ≥ 0.85 gate → 70/15/15 weighted ensemble → oncogene attribution |
+| 7 | **CRISPRTherapeuticHandoff** | ~0–700ms | HTTP POST to SchrodingTx crispr-engine only when P(M) ≥ 0.85 AND oncogene ∈ ACTIONABLE_SET |
+
+**Total pipeline wall time**: Case A classical ~45ms · Case B quantum ~85ms · Case C dual ~90ms
+
+### Case Routing Logic
+
+```
+Angular features (Node 1)
+        │
+        ▼ Node 2: MetaRoutingBrain
+        │
+        ├── Case A: cross_correlation < 0.15 AND no ClinVar bypass
+        │   → Skip Nodes 3,4,5 entirely
+        │   → Jump directly: 1→2→6→7 (fastest path, ~45ms)
+        │
+        ├── Case B: entropy > 1.2 OR ClinVar bypass present
+        │   → Full quantum: 1→2→3→4→5→6→7
+        │   → ZZ-Feature Map for ≥6 qubits
+        │
+        └── Case C: ambiguous
+            → Both tracks in parallel: 1→2→3→4→5→6→7
+            → Node 6 arbitrates with Cq gate
+```
+
+### Node 7 — Detect-to-Treat Bridge
+
+```
+P(Malignant) ≥ 0.85
+AND oncogene ∈ {KRAS, EGFR, BRCA1, BRCA2, TP53, BRAF, ALK, ...}
+        │
+        ▼ HTTP POST /api/therapeutic/design → SchrodingTx crispr-engine
+        │   payload: { source: "early_detection", oncogene, disease_probability }
+        │
+        ├── Response received → state["therapeutic_guides"] populated
+        │
+        └── Timeout / 503 → state["therapeutic_status"] = "service_unavailable"
+                          → diagnostic result still returned (NO CRASH)
+```
+
+### File Structure
+
+```
+backend/
+├── langgraph_qml.py             7-node async state machine (QuantumDiagnosticPipeline)
+├── langgraph_engine.py          Original CRISPR engine (preserved — not modified)
+├── main.py                      FastAPI — serves both engines; QML routes at /api/quantum/*
+├── requirements.txt             Added: pennylane, pennylane-lightning, redis[asyncio], xgboost
+└── src/
+    └── clients/
+        └── therapeutic_client.py  Thin httpx wrapper for Node 7 HTTP handoff
+```
+
+### State Persistence Strategy
+
+```
+Every node calls _checkpoint(state):
+  1. Writes to in-memory STATE_CHECKPOINT_DB dict (always — zero-latency)
+  2. Writes to Redis key "task:{id}" with 1h TTL (if Redis available)
+  3. Publishes to Redis pub/sub channel "stream:{id}" (powers SSE)
+
+SSE stream endpoint reads from Redis pub/sub first;
+falls back to 500ms polling of in-memory dict if Redis is down.
+```
+
+---
+
+## 6d. Container Deep-Dive: `preprocessor` (Python 3.11)
+
+> [!IMPORTANT]
+> The preprocessor is the **data quality gateway** for the quantum pipeline. Raw clinical/genomic feature maps are messy — missing values, outliers, mixed types, non-numeric rsIDs. This container cleans, normalises, and transforms them into QASM-safe angular tensors before any qubit encoding happens. The `langgraph-engine` never handles raw data directly.
+
+### What This Container Does
+
+Exposes **POST /api/ingest** (`:8003`, internal-only) which accepts a raw patient feature map and returns a `PreprocessedResult` with everything the `qml-engine` needs to start encoding — imputed values, angular features, recommended qubit count, pathway scores, and ClinVar bypass flags.
+
+### 4-Stage Pipeline (~11–15ms total)
+
+```
+Raw clinical/genomic features (Dict[str, Any])
+        │
+        ▼ Stage 1 · KNN Imputation  (~8–12ms)
+        │   pipeline/imputer.py
+        │   • Ring buffer of 512 recent complete rows per modality
+        │   • Missing field → inverse-distance weighted mean of k=5 nearest rows
+        │   • Cold start: WDBC reference medians (569-sample public cohort)
+        │   • Thread-safe (Lock-protected ring buffer)
+        │
+        ▼ Stage 2 · Winsorization + Z-score + Angular Encoding  (~2ms)
+        │   pipeline/normaliser.py
+        │   • Winsorize: cap at μ ± 4σ (prevents extreme lab values deforming covariance)
+        │   • Z-score: z = (x − μ) / σ  →  unit normal
+        │   • Angular: θ = arctan(z)  →  bounded [-π/2, π/2] for Ry rotation gates
+        │   • ClinVar bypass: known pathogenic rsID → Δθ = +π/2 on DNA repair qubit
+        │
+        ▼ Stage 3 · β-VAE Disentanglement  (~0.5ms)
+        │   pipeline/vae.py
+        │   β = 4.0 — strong ELBO penalty forces independence between latent codes
+        │   Architecture:  FC(n → 128) → ReLU → FC(128 → 64) → ReLU → μ, log σ²
+        │   Reparameterise: z = μ + ε·exp(0.5·log σ²),  ε ~ N(0,I)
+        │   Output:  orthogonal z-codes  [z_cardio, z_oncology, z_neuro, z_metabolic...]
+        │   Reconstruction loss returned as anomaly score proxy
+        │   Graceful fallback: lazy torch import — service starts without PyTorch
+        │
+        ▼ Stage 4 · Biological Pathway Decomposition  (~0.5ms)
+            pipeline/pathway_decomposer.py
+            4 pathway scores (0.0 – 1.0) mapped to qubit pairs:
+              DNA Repair (BRCA1/2, ATM, CHEK2…)  → Qubits 0–1
+              Cell Cycle (TP53, RB1, CDKN2A…)    → Qubits 2–3
+              Growth Sig. (KRAS, EGFR, BRAF…)    → Qubits 4–5
+              Apoptosis   (BCL2, MCL1, BAX…)      → Qubits 6–7
+```
+
+### Dynamic Qubit Recommendation
+
+```python
+n_qubits = clip(⌈log₂(eff_dim)⌉, 4, 12)
+eff_dim  = min(n_features, latent_dim)   # latent_dim = 8 from β-VAE
+
+encoding_strategy = "zz_feature_map"  if n_qubits >= 6   # RNA-seq / genomic
+                  = "angle"            if n_qubits < 6    # EHR / clinical
+```
+
+### File Structure
+
+```
+backend/preprocessor/
+├── main.py                      FastAPI :8003 — ThreadPoolExecutor for CPU tasks
+├── requirements.txt             fastapi, uvicorn, numpy, torch (CPU-only)
+├── Dockerfile                   2-stage build → python:3.11-slim runtime
+├── .env.example                 All configurable env vars
+└── src/
+    ├── config.py                Environment config, pathway gene lists, pathogenic variants
+    ├── schemas.py               Pydantic v2 IngestRequest, PreprocessedResult
+    └── pipeline/
+        ├── imputer.py           KNN + ring buffer + WDBC cold-start medians
+        ├── normaliser.py        Winsorise + Z-score + arctan + ClinVar bypass
+        ├── vae.py               β-VAE (β=4.0) Encoder/Decoder, checkpoint management
+        ├── pathway_decomposer.py  KEGG/Reactome 4-pathway scoring
+        └── orchestrator.py      Chains all 4 stages, collects timing
+```
+
+### Endpoints
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/api/ingest` | POST | Main preprocessing pipeline (~11–15ms) |
+| `/health` | GET | Liveness probe — Docker HEALTHCHECK |
+| `/readyz` | GET | Readiness probe — blocks downstream startup |
+| `/api/vae/train` | POST | Offline β-VAE fine-tuning (background task) |
+| `/api/vae/status` | GET | Training job status |
+
+---
+
 ## 7. API Key & Secret Management Strategy
 
 > [!CAUTION]
 > API Keys must **NEVER** be hardcoded in any source file or committed to git. All secrets flow exclusively through the `.env` file, which is listed in `.gitignore`.
+
+
+
+
+
+
+
+
+
 
 **`.env` file (gitignored — never committed):**
 
