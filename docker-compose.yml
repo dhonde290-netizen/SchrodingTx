@@ -1,0 +1,28 @@
+services:
+  therapeutic-engine:
+    build: ./backend
+    ports:
+      - "8002:8002"
+    environment:
+      - REDIS_URL=redis://redis-cache:6379/0
+    networks:
+      - crispr-net
+    depends_on:
+      redis-cache:
+        condition: service_healthy
+
+  redis-cache:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+    networks:
+      - crispr-net
+
+networks:
+  crispr-net:
+    driver: bridge
