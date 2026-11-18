@@ -72,3 +72,42 @@ An integrated AI co-pilot designed to act as an expert bioinformatician looking 
 
 ## 6. Summary of Competitive Advantage
 By ignoring the complex, multi-purpose nature of Benchling and the dated, clunky interfaces of legacy providers (like Sigma Merck), we provide a **specialized, lightning-fast CRISPR workflow**. With the addition of **AI Assistance** and **Digital Editing Simulations**, the researcher brings an idea, gets real-time predictive feedback and NLM integration, and leaves with ranked, optimized sgRNAs and protocols in minutes, not hours.
+
+---
+
+## 7. Implementation & Component Architecture
+
+### Live Code Mapping
+- **Component Path:** [`temp_dx/src/pages/TherapeuticDashboard.tsx`](file:///d:/Engineering/SY/EDI/TX/SchrodingTx/temp_dx/src/pages/TherapeuticDashboard.tsx)
+- **Navigation Integration:** [`temp_dx/src/components/layout/TopBar.tsx`](file:///d:/Engineering/SY/EDI/TX/SchrodingTx/temp_dx/src/components/layout/TopBar.tsx) (Route `/therapeutics` with `Dna` icon)
+- **Diagnostic-to-Therapeutic Bridge:** [`temp_dx/src/pages/DiagnosticDashboard.tsx`](file:///d:/Engineering/SY/EDI/TX/SchrodingTx/temp_dx/src/pages/DiagnosticDashboard.tsx#L729-L737)
+
+### Key Features Implemented:
+1. **Interactive Linear Genomic & Double-Strand Cleavage Visualizer**:
+   - Dual-track 5'→3' Sense and 3'→5' Antisense tracks with nucleotide color tags.
+   - Dynamic coordinate ruler and Exon/Intron annotation bar.
+   - Directional PAM site highlights (`NGG` on sense, `CCN` on antisense) and -3bp blunt cut cleavage axis marker.
+   - Real-time hover synchronization across candidates.
+2. **NCBI/NLM Auto-Ingestion**:
+   - Presets for oncogenic targets: `KRAS (p.G12D)`, `EGFR (p.L858R)`, `TP53 (p.R175H)`.
+   - RefSeq accession mapping and chromosome coordinates.
+3. **Multi-Dimensional sgRNA Decision Matrix**:
+   - 20bp sequence with Seed Region (1-10bp) emphasized.
+   - Strand badge (`+ Sense` / `- Antisense`).
+   - Thermodynamic Binding Energy ($\Delta G$ in kcal/mol) via Neural Surrogate / VQE.
+   - Quantum Kernel Similarity progress bar ($0 \to 1.0$).
+   - Off-target safety tier with seed mismatch counts.
+   - Interactive **"🔬 Deep VQE Refine"** button with simulated Hamiltonian re-sorting.
+4. **Digital Gene Editing Sandbox**:
+   - In silico Wild-Type vs. Edited Sequence cleavage diff.
+   - Predicted repair distribution breakdown (NHEJ %, HDR %, MMEJ %).
+   - Delivery vehicle compatibility check (AAV &lt;4.7kb limit, LNP, RNP).
+5. **Contextual Bioinformatician Co-Pilot**:
+   - Proactive Poly-T transcription termination warnings (`TTTT` U6 check).
+   - GC content and secondary structure alerts.
+   - Knockout exon targeting advisory.
+   - 1-Click flanking PCR validation primer generator ($T_m \approx 60^\circ\text{C}$).
+6. **Synthesis-Ready Lab Exports**:
+   - 1-Click CSV export formatted for **IDT / Synthego / Twist** including 5' BsmBI/BbsI sticky end cloning adapters.
+   - 1-Click FASTA sequence copying.
+
