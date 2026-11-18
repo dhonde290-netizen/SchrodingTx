@@ -1,0 +1,38 @@
+LOCUS       HBB_HUMAN                620 bp    DNA     linear   PRI 27-OCT-2026
+DEFINITION  Homo sapiens hemoglobin subunit beta (HBB), sickle cell anemia locus.
+ACCESSION   NM_000518
+VERSION     NM_000518.5
+KEYWORDS    CRISPR benchmark; sickle cell locus; beta globin.
+SOURCE      Homo sapiens (human)
+  ORGANISM  Homo sapiens
+            Eukaryota; Metazoa; Chordata; Craniata; Vertebrata; Euteleostomi;
+            Mammalia; Eutheria; Euarchontoglires; Primates; Haplorrhini;
+            Catarrhini; Hominidae; Homo.
+FEATURES             Location/Qualifiers
+     source          1..620
+                     /organism="Homo sapiens"
+                     /chromosome="11"
+                     /map="11p15.4"
+     gene            1..620
+                     /gene="HBB"
+                     /note="Hemoglobin subunit beta"
+     exon            51..192
+                     /number=1
+     misc_feature    70..89
+                     /note="CRISPR guide target site: ACTCCTGAGGAGAAGTCTGC (PAM: AGG)"
+     variation       86
+                     /replace="T"
+                     /note="Sickle cell anemia mutation (HbS: Glu6Val / E6V)"
+ORIGIN
+        1 acatttgctt ctgacacaac tgtgttcact agcaacctca aacagacacc atggtgcatc
+       61 tgactcctga ggagaagtct gccgttactg ccctgtgggg caaggtgaac gtggatgaag
+      121 ttggtggtga ggccctgggc aggctgctgg tggtctaccc ttggacccag aggttctttg
+      181 agtcctttgg ggatctgtcc actcctgatg ctgttatggg caaccctaag gtgaaggctc
+      241 atggcaagaa agtgctcggt gcctttagtg atggcctggc tcacctggac aacctcaagg
+      301 gcacctttgc cacactgagt gagctgcact gtgacaagct gcacgtggat cctgagaact
+      361 tcagggtgag tctatgggac ccttgatgtt ttctttcccc ttcttttcta tggttaagtt
+      421 catgtcatag gaaggggaga agtaacaggg tacagtttag aatgggaaac agacgaatga
+      481 ttgcatcagt gtggaagtct caggatcgtt ttagtttctt ttatttgctg ttcataacaa
+      541 ttgttttctt ttgtttaatt cttgctttct ttttttttct tctccgcaat tttttactat
+      601 tatacttaat gccttaacat
+//
