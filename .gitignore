@@ -1,0 +1,71 @@
+# Dependencies
+node_modules/
+**/node_modules/
+.pnp
+.pnp.js
+
+# Build outputs & caches
+dist/
+dist-ssr/
+.output/
+**/.output/
+.vinxi/
+**/.vinxi/
+.tanstack/
+**/.tanstack/
+.nitro/
+**/.nitro/
+.wrangler/
+**/.wrangler/
+build/
+
+# Environment & local files
+.env.local
+.env.*.local
+*.local
+.dev.vars
+
+# Python
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv/
+ENV/
+*.egg-info/
+.installed.cfg
+*.egg
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Upstream repository reference metadata
+.git_upstream/
+**/.git_upstream/
+
+# Sibling diagnostic repository (cloned for reference)
+temp_dx/
+
+# Local checkpoint working cache directories (canonical checkpoints reside in checkpoints_root)
+backend/checkpoints/
+backend/crispr-engine/checkpoints/
