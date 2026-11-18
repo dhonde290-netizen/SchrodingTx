@@ -6,7 +6,7 @@ Loads from checkpoints/best_model.ckpt if it exists,
 otherwise runs with random weights (useful for testing the API shape).
 
 Usage:
-    .venv/Scripts/uvicorn src.serve.gateway:app --host 0.0.0.0 --port 8000 --reload
+    .venv/Scripts/uvicorn serve_legacy.gateway:app --host 0.0.0.0 --port 8002 --reload
 
 Endpoints:
     POST /predict/activity   — On-target cleavage efficiency (0.0 to 1.0)
@@ -14,6 +14,7 @@ Endpoints:
 """
 
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import List
 import torch
@@ -29,6 +30,23 @@ app = FastAPI(
     title="CRISPR Activity Model Gateway",
     description="Predicts on-target cleavage efficiency for guide RNA sequences (0.0 to 1.0).",
     version="0.2.0"
+)
+
+# ──────────────────────────────────────────────
+# CORS — allow the frontend dev server and any deployed origin
+# ──────────────────────────────────────────────
+
+_ALLOWED_ORIGINS = os.getenv(
+    "ALLOWED_ORIGINS",
+    "http://localhost:3000,http://localhost:5173,http://localhost:4173,http://localhost:8080"
+).split(",")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in _ALLOWED_ORIGINS],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 # ──────────────────────────────────────────────
@@ -123,4 +141,4 @@ async def predict_activity(request: ActivityRequest):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    uvicorn.run(app, host="0.0.0.0", port=8002)
