@@ -328,18 +328,58 @@ export async function searchNcbiGene(query: string): Promise<ApiResult<NcbiGeneR
  * Fetches the mRNA/CDS FASTA sequence for a given NCBI Gene ID.
  * Returns the raw FASTA string.
  */
-export async function fetchNcbiFasta(geneId: string): Promise<ApiResult<string>> {
+export async function fetchNcbiFasta(geneId: string, geneSymbol?: string): Promise<ApiResult<string>> {
   const apiKeyParam = NCBI_API_KEY ? `&api_key=${NCBI_API_KEY}` : "";
   try {
+    // Prefer RefSeq mRNA FASTA from nuccore when gene symbol is known
+    if (geneSymbol) {
+      const nuccoreSearch = await safeFetch<{ esearchresult: { idlist: string[] } }>(
+        `${NCBI_BASE}/esearch.fcgi?db=nuccore&term=${encodeURIComponent(geneSymbol)}[Gene]+AND+refseq[filter]+AND+biomol_mrna[PROP]&retmax=1&retmode=json${apiKeyParam}`,
+      );
+      const nucId = nuccoreSearch.ok ? nuccoreSearch.data.esearchresult.idlist[0] : undefined;
+      if (nucId) {
+        const nucRes = await fetch(
+          `${NCBI_BASE}/efetch.fcgi?db=nuccore&id=${nucId}&rettype=fasta&retmode=text${apiKeyParam}`,
+        );
+        if (nucRes.ok) {
+          const nucText = await nucRes.text();
+          if (nucText.trim().startsWith(">")) {
+            return { ok: true, data: nucText };
+          }
+        }
+      }
+    }
+
     const res = await fetch(
       `${NCBI_BASE}/efetch.fcgi?db=gene&id=${geneId}&rettype=fasta&retmode=text${apiKeyParam}`,
     );
     if (!res.ok) return { ok: false, error: `NCBI efetch HTTP ${res.status}` };
     const text = await res.text();
+    if (!text.trim().startsWith(">")) {
+      return { ok: false, error: "NCBI response did not contain FASTA sequence" };
+    }
     return { ok: true, data: text };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
+}
+
+export interface AssistantQueryRequest {
+  question: string;
+  gene: string;
+  selected_guide?: Guide | null;
+  guides?: Guide[];
+  simulation?: Record<string, unknown> | null;
+  history?: Array<{ from: string; text: string }>;
+}
+
+export async function askTxAssistant(
+  req: AssistantQueryRequest,
+): Promise<ApiResult<{ answer: string; source: string }>> {
+  return safeFetch(`${LANGGRAPH_ENGINE}/api/tx/assistant`, {
+    method: "POST",
+    body: JSON.stringify(req),
+  });
 }
 
 // ─── 13. CONVENIENCE — Full NCBI + Pipeline flow ─────────────────────────────
@@ -363,7 +403,7 @@ export async function runFullCrisprDesign(
     if (geneRes.ok && geneRes.data.length > 0) {
       const gene = geneRes.data[0];
       geneSymbol = gene.symbol;
-      const fastaRes = await fetchNcbiFasta(gene.gene_id);
+      const fastaRes = await fetchNcbiFasta(gene.gene_id, gene.symbol);
       if (fastaRes.ok) {
         geneSequence = fastaRes.data;
       }

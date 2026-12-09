@@ -1,10 +1,18 @@
-import { ArrowUpDown, ChevronDown, ChevronUp, ShieldAlert, Sparkles } from "lucide-react";
+import { ArrowUpDown, Check, ChevronDown, ChevronUp, ShieldAlert, Sparkles } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { guides as staticGuides, type Guide } from "@/lib/crispr-data";
 import { cn } from "@/lib/utils";
 
-export function Score({ value, inverse = false }: { value: number; inverse?: boolean }) {
+export function Score({
+  value,
+  inverse = false,
+  selected = false,
+}: {
+  value: number;
+  inverse?: boolean;
+  selected?: boolean;
+}) {
   const quality = inverse
     ? value <= 1
       ? "good"
@@ -23,7 +31,13 @@ export function Score({ value, inverse = false }: { value: number; inverse?: boo
         <div
           className={cn(
             "h-full rounded-full transition-all duration-300",
-            quality === "good" ? "bg-success" : quality === "medium" ? "bg-warning" : "bg-destructive"
+            selected
+              ? "bg-primary"
+              : quality === "bad"
+              ? "bg-destructive/75"
+              : quality === "medium"
+              ? "bg-warning/80"
+              : "bg-slate-400/70"
           )}
           style={{ width: `${inverse ? Math.min(value * 25, 100) : value}%` }}
         />
@@ -37,13 +51,35 @@ export function GuideTable({
   guides = staticGuides,
   selected,
   onSelect,
+  emptyReset,
 }: {
   guides?: Guide[];
   selected: Guide;
   onSelect: (guide: Guide) => void;
+  emptyReset?: () => void;
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
-  const candidateList = guides && guides.length > 0 ? guides : staticGuides;
+  const [sortBy, setSortBy] = useState<"efficiency" | "specificity" | "offTargets">("efficiency");
+
+  const rawList = guides ?? staticGuides;
+  const candidateList = [...rawList].sort((a, b) => {
+    if (sortBy === "specificity") return b.specificity - a.specificity;
+    if (sortBy === "offTargets") return a.offTargets - b.offTargets;
+    return b.efficiency - a.efficiency;
+  });
+
+  const cycleSort = () => {
+    setSortBy((prev) =>
+      prev === "efficiency" ? "specificity" : prev === "specificity" ? "offTargets" : "efficiency"
+    );
+  };
+
+  const sortLabel =
+    sortBy === "efficiency"
+      ? "Efficiency score"
+      : sortBy === "specificity"
+      ? "Specificity score"
+      : "Lowest off-targets";
 
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-card">
@@ -51,13 +87,24 @@ export function GuideTable({
         <div>
           <p className="text-sm font-semibold">Ranked guide candidates</p>
           <p className="text-xs text-muted-foreground">
-            {candidateList.length} candidate{candidateList.length === 1 ? "" : "s"} evaluated · sorted by cleavage efficiency & specificity
+            {candidateList.length} candidate{candidateList.length === 1 ? "" : "s"} evaluated · sorted by {sortLabel.toLowerCase()}
           </p>
         </div>
-        <Button variant="outline" size="sm">
-          <ArrowUpDown /> Efficiency score
+        <Button variant="outline" size="sm" onClick={cycleSort}>
+          <ArrowUpDown /> {sortLabel}
         </Button>
       </div>
+      {candidateList.length === 0 ? (
+        <div className="flex flex-col items-center justify-center gap-3 px-4 py-12 text-center">
+          <p className="text-sm font-medium text-foreground">No guide candidates match the active filters.</p>
+          <p className="text-xs text-muted-foreground">Try lowering the efficiency threshold or clearing strand/assessment filters.</p>
+          {emptyReset && (
+            <Button variant="outline" size="sm" onClick={emptyReset}>
+              Reset filters
+            </Button>
+          )}
+        </div>
+      ) : (
       <div className="overflow-x-auto">
         <table className="w-full min-w-[850px] text-left text-sm">
           <thead className="bg-muted/40 text-xs text-muted-foreground">
@@ -86,6 +133,7 @@ export function GuideTable({
           </tbody>
         </table>
       </div>
+      )}
     </div>
   );
 }
@@ -110,7 +158,7 @@ function GuideRows({
       <tr
         className={cn(
           "cursor-pointer transition-colors hover:bg-muted/30",
-          selected && "bg-primary-soft/70"
+          selected && "bg-primary-soft/80 ring-1 ring-inset ring-primary/30"
         )}
         onClick={onSelect}
       >
@@ -119,13 +167,20 @@ function GuideRows({
             <span
               className={cn(
                 "grid size-7 place-items-center rounded-md text-xs font-semibold",
-                index === 0 ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
+                selected ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
               )}
             >
-              {index + 1}
+              {selected ? <Check className="size-3.5" /> : index + 1}
             </span>
             <div>
-              <p className="font-semibold">{guide.id}</p>
+              <div className="flex items-center gap-2">
+                <p className="font-semibold">{guide.id}</p>
+                {selected && (
+                  <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                    Selected
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-muted-foreground">
                 {String(guide.exon || "").toLowerCase().startsWith("exon")
                   ? guide.exon
@@ -136,23 +191,27 @@ function GuideRows({
         </td>
         <td className="px-3 py-3 font-mono text-xs">
           {guide.sequence}
-          <span className="ml-1.5 font-bold text-primary">{guide.pam || "NGG"}</span>
+          <span className={cn("ml-1.5 font-bold", selected ? "text-primary" : "text-muted-foreground")}>
+            {guide.pam || "NGG"}
+          </span>
         </td>
         <td className="px-3 py-3">
-          <Score value={guide.efficiency} />
+          <Score value={guide.efficiency} selected={selected} />
         </td>
         <td className="px-3 py-3">
-          <Score value={guide.specificity} />
+          <Score value={guide.specificity} selected={selected} />
         </td>
         <td className="px-3 py-3">
-          <Score value={guide.offTargets} inverse />
+          <Score value={guide.offTargets} inverse selected={selected} />
         </td>
         <td className="px-3 py-3">
           <span
             className={cn(
               "inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold",
-              guide.verdict === "Optimal"
+              selected && guide.verdict === "Optimal"
                 ? "bg-success-soft text-success"
+                : guide.verdict === "Optimal"
+                ? "bg-muted text-foreground"
                 : guide.verdict === "Review"
                 ? "bg-warning-soft text-warning-foreground"
                 : "bg-destructive-soft text-destructive"

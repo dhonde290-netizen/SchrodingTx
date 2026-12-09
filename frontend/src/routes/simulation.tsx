@@ -6,6 +6,7 @@ import { Slider } from "@/components/ui/slider";
 import { PageHeader } from "@/components/app-shell";
 import { cn } from "@/lib/utils";
 import type { Guide } from "@/lib/api";
+import { updateActiveProject } from "@/lib/projects";
 
 export const Route = createFileRoute("/simulation")({
   head: () => ({
@@ -28,13 +29,16 @@ function SimulationPage() {
   const [geneLabel, setGeneLabel] = useState("EGFR");
   const [selectedGuide, setSelectedGuide] = useState<Guide | null>(null);
 
-  // Hydrate active design from session
+  // Hydrate active design & selected guide from session
   useEffect(() => {
     try {
       const storedGene = sessionStorage.getItem("tx_design_gene");
+      const storedSelected = sessionStorage.getItem("tx_selected_guide");
       const storedResult = sessionStorage.getItem("tx_design_result");
       if (storedGene) setGeneLabel(storedGene);
-      if (storedResult) {
+      if (storedSelected) {
+        setSelectedGuide(JSON.parse(storedSelected));
+      } else if (storedResult) {
         const parsed = JSON.parse(storedResult);
         if (parsed.therapeutic_guides?.length > 0) {
           setSelectedGuide(parsed.therapeutic_guides[0]);
@@ -147,24 +151,25 @@ function SimulationPage() {
 
   const currentCfg = configData[activeConfig];
 
-  // Sync simulation outputs to sessionStorage for export
+  // Sync simulation outputs to sessionStorage and active project
   useEffect(() => {
+    const simPayload = {
+      homologyArm: arm,
+      activeConfig,
+      nuclease: currentCfg.nuclease,
+      hdrEfficiency: currentCfg.hdrEfficiency,
+      frameshift: currentCfg.frameshift,
+      confidence: currentCfg.confidence,
+      impact: currentCfg.impact,
+      outcomes,
+    };
     try {
-      sessionStorage.setItem(
-        "tx_simulation_result",
-        JSON.stringify({
-          homologyArm: arm,
-          activeConfig,
-          nuclease: currentCfg.nuclease,
-          hdrEfficiency: currentCfg.hdrEfficiency,
-          frameshift: currentCfg.frameshift,
-          confidence: currentCfg.confidence,
-          impact: currentCfg.impact,
-          outcomes,
-        })
-      );
+      sessionStorage.setItem("tx_simulation_result", JSON.stringify(simPayload));
     } catch {
       /* ignore */
+    }
+    if (sessionStorage.getItem("tx_design_result")) {
+      updateActiveProject({ status: "Simulated", simulation: simPayload });
     }
   }, [arm, activeConfig, currentCfg]);
 
@@ -202,8 +207,9 @@ function SimulationPage() {
         </div>
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-[340px_minmax(0,1fr)]">
-        <aside className="space-y-4">
+      <div className="space-y-6">
+        {/* Top Row: Configuration & Homology Controls */}
+        <section className="grid gap-4 lg:grid-cols-3">
           <ConfigCard
             label="Configuration A"
             active={activeConfig === "A"}
@@ -219,36 +225,34 @@ function SimulationPage() {
             subtitle={`Alternative PAM · 4nt sticky overhang · HDR ${hdrEffB}%`}
           />
 
-          <div className="rounded-lg border border-border bg-card p-5">
-            <div className="flex items-center justify-between">
-              <label className="text-sm font-semibold">Homology arm length</label>
-              <span className="text-sm font-bold text-primary">{arm} nt</span>
-            </div>
-            <Slider className="mt-5" value={homology} onValueChange={setHomology} min={20} max={120} step={5} />
-            <div className="mt-2 flex justify-between text-xs text-muted-foreground">
-              <span>20 nt (low HDR)</span>
-              <span>120 nt (high HDR)</span>
-            </div>
-            <div className="mt-4 rounded-md bg-muted/40 p-3 text-xs leading-5">
-              <p className="font-medium text-foreground">
-                Current HDR Efficiency:{" "}
-                <span className="font-bold text-primary">
-                  {activeConfig === "A" ? `${hdrEffA}% (SpCas9)` : `${hdrEffB}% (Cas12a)`}
+          <div className="flex flex-col justify-between rounded-lg border border-border bg-card p-4">
+            <div>
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Homology arm length
+                </label>
+                <span className="rounded bg-primary-soft px-2 py-0.5 text-xs font-bold text-primary">
+                  {arm} nt
                 </span>
-              </p>
-              <p className="mt-1 text-muted-foreground">
-                {arm < 50
-                  ? "Short arm length favours non-homologous end joining (NHEJ) indels and frameshift knockouts."
-                  : arm < 85
-                  ? "Balanced arm length enables robust targeted knock-in with moderate indel background."
-                  : "Long homology arms strongly boost homologous recombination and suppress off-target indels."}
-              </p>
+              </div>
+              <Slider className="mt-4" value={homology} onValueChange={setHomology} min={20} max={120} step={5} />
+              <div className="mt-2 flex justify-between text-[11px] text-muted-foreground">
+                <span>20 nt (low HDR)</span>
+                <span>120 nt (high HDR)</span>
+              </div>
             </div>
+            <p className="mt-3 border-t border-border pt-2.5 text-xs leading-5 text-muted-foreground">
+              {arm < 50
+                ? "Favours NHEJ indels & frameshift knockouts."
+                : arm < 85
+                ? "Balanced arm length for targeted knock-in."
+                : "Maximizes HDR & suppresses off-target indels."}
+            </p>
           </div>
-        </aside>
+        </section>
 
-        <section className="space-y-5">
-          <div className="rounded-lg border border-border bg-card p-5">
+        {/* Middle: Repair Outcome Distribution */}
+        <section className="rounded-lg border border-border bg-card p-5">
             <div className="mb-6 flex items-start justify-between">
               <div>
                 <h2 className="font-semibold">Predicted repair distribution (Homology arm: {arm} nt)</h2>
@@ -336,10 +340,11 @@ function SimulationPage() {
                 </span>
               )}
             </div>
-          </div>
+          </section>
 
-          <div className="rounded-lg border border-border bg-card p-5">
-            <div className="flex items-center justify-between">
+          {/* Bottom: Predicted Edited Sequence + Summary Metrics */}
+          <section className="rounded-lg border border-border bg-card p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-semibold">Predicted edited sequence ({arm} nt template)</h2>
                 <p className="text-xs text-muted-foreground">
@@ -350,18 +355,36 @@ function SimulationPage() {
                 Config {activeConfig}: {currentCfg.nuclease}
               </span>
             </div>
-            <div className="mt-4 overflow-x-auto rounded-md bg-sequence p-4 font-mono text-xs leading-6">
-              <span className="text-muted-foreground">5′ … CCTGGAGGACCGTCGCTTGGTGCACCGCGA</span>
-              <span className="bg-destructive-soft px-1 text-destructive line-through">{currentCfg.sequenceDeleted}</span>
-              <span className="bg-success-soft px-1 font-semibold text-success">{currentCfg.sequenceInserted}</span>
-              <span className="text-muted-foreground">GAGGAGGAGAAGGCGCC … 3′</span>
+            <div className="mt-4 flex flex-wrap items-center gap-1 overflow-x-auto rounded-md bg-sequence p-4 font-mono text-xs leading-6">
+              <span className="whitespace-nowrap text-muted-foreground">5′ … CCTGGAGGACCGTCGCTTGGTGCACCGCGA</span>
+              <span className="whitespace-nowrap rounded-sm bg-destructive-soft px-1.5 py-0.5 text-destructive line-through">
+                {currentCfg.sequenceDeleted}
+              </span>
+              <span className="whitespace-nowrap rounded-sm bg-success-soft px-1.5 py-0.5 font-semibold text-success">
+                {currentCfg.sequenceInserted}
+              </span>
+              <span className="whitespace-nowrap text-muted-foreground">GAGGAGGAGAAGGCGCC … 3′</span>
             </div>
-            <div className="mt-4 flex flex-wrap gap-3">
+            <div className="mt-3 flex flex-wrap gap-4 text-xs text-muted-foreground">
+              <span className="flex items-center gap-1.5">
+                <span className="rounded-sm bg-destructive-soft px-1.5 py-0.5 font-mono text-[11px] text-destructive line-through">
+                  ATCG
+                </span>
+                Cut / excised target bases
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="rounded-sm bg-success-soft px-1.5 py-0.5 font-mono text-[11px] font-semibold text-success">
+                  +insert
+                </span>
+                Inserted repair / donor sequence
+              </span>
+            </div>
+            <div className="mt-4 grid gap-3 sm:grid-cols-3">
               <Result icon={CheckCircle2} label="Frameshift probability" value={currentCfg.frameshift} />
               <Result icon={Sparkles} label="HDR Efficiency" value={currentCfg.hdrEfficiency} />
               <Result icon={Dna} label="Predicted protein impact" value={currentCfg.impact} />
             </div>
-          </div>
+          </section>
 
           <div className="flex justify-end">
             <Button asChild>
@@ -370,7 +393,6 @@ function SimulationPage() {
               </Link>
             </Button>
           </div>
-        </section>
       </div>
     </div>
   );
@@ -394,29 +416,31 @@ function ConfigCard({
       type="button"
       onClick={onClick}
       className={cn(
-        "w-full rounded-lg border bg-card p-4 text-left transition-all cursor-pointer",
+        "flex h-full w-full flex-col justify-between rounded-lg border bg-card p-4 text-left transition-all cursor-pointer",
         active
           ? "border-primary ring-2 ring-primary/30 shadow-sm"
           : "border-border hover:border-primary/50 hover:bg-muted/30"
       )}
     >
-      <div className="flex items-center justify-between">
+      <div className="flex w-full items-center justify-between">
         <span className={cn("text-xs font-semibold uppercase", active ? "text-primary" : "text-muted-foreground")}>
           {label}
         </span>
         {active && <span className="size-2 rounded-full bg-primary" />}
       </div>
-      <strong className="mt-2 block text-sm">{title}</strong>
-      <span className="mt-1 block text-xs text-muted-foreground">{subtitle}</span>
+      <div className="mt-3">
+        <strong className="block text-sm">{title}</strong>
+        <span className="mt-1 block text-xs text-muted-foreground">{subtitle}</span>
+      </div>
     </button>
   );
 }
 
 function Result({ icon: Icon, label, value }: { icon: typeof Dna; label: string; value: string }) {
   return (
-    <div className="min-w-44 flex-1 rounded-md border border-border p-3">
+    <div className="rounded-md border border-border p-3.5">
       <Icon className="size-4 text-success" />
-      <p className="mt-3 text-xs text-muted-foreground">{label}</p>
+      <p className="mt-2.5 text-xs text-muted-foreground">{label}</p>
       <p className="mt-1 text-sm font-semibold">{value}</p>
     </div>
   );

@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/app-shell";
 import { ProjectSteps } from "@/components/project-steps";
 import type { Guide } from "@/lib/api";
+import { updateActiveProject } from "@/lib/projects";
 
 export const Route = createFileRoute("/export")({
   head: () => ({
@@ -35,6 +36,12 @@ function downloadFile(content: string, filename: string, mimeType: string) {
   URL.revokeObjectURL(url);
 }
 
+function complementStrand(seq: string): string {
+  return (seq || "")
+    .toUpperCase()
+    .replace(/[ATCG]/g, (b) => ({ A: "T", T: "A", C: "G", G: "C" }[b] ?? b));
+}
+
 // Generate an executive, publication-grade laboratory report HTML string
 function generateExecutiveLabReportHtml(data: {
   gene: string;
@@ -42,10 +49,14 @@ function generateExecutiveLabReportHtml(data: {
   primers: { fwd: string; rev: string; fwdTm: string; revTm: string; amplicon: string };
   protocol: string[];
   simulation?: any;
+  isPreview?: boolean;
 }) {
-  const { gene, guide, primers, protocol, simulation } = data;
+  const { gene, guide, primers, protocol, simulation, isPreview = false } = data;
+  const safeSeq = guide?.sequence || "GAGCTGCTGGAGGAGGAGAA";
+  const safePam = guide?.pam || "NGG";
+  const safeExon = String(guide?.exon || "1");
   const dateStr = new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
-  const reportId = `STX-CRISPR-${gene.toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+  const reportId = `STX-CRISPR-${(gene || "TARGET").toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -104,10 +115,14 @@ function generateExecutiveLabReportHtml(data: {
   </style>
 </head>
 <body>
-  <div class="print-controls no-print">
+  ${
+    isPreview
+      ? ""
+      : `<div class="print-controls no-print">
     <button class="print-btn" onclick="window.print()">🖨️ Save as PDF / Print</button>
     <button class="close-btn" onclick="window.close()">Close</button>
-  </div>
+  </div>`
+  }
 
   <div class="report-container">
     <div class="header-bar">
@@ -131,7 +146,7 @@ function generateExecutiveLabReportHtml(data: {
       <div class="kpi-card highlight">
         <div class="kpi-label">Target Locus</div>
         <div class="kpi-val">${gene}</div>
-        <div class="kpi-sub">Exon ${guide.exon} · ${guide.strand === "+" ? "+ Sense" : "- Antisense"}</div>
+        <div class="kpi-sub">Exon ${safeExon} · ${guide.strand === "+" ? "+ Sense" : "- Antisense"}</div>
       </div>
       <div class="kpi-card highlight">
         <div class="kpi-label">On-Target Cleavage</div>
@@ -152,8 +167,8 @@ function generateExecutiveLabReportHtml(data: {
 
     <h2 class="section-title">2. Selected Guide Protospacer & Cleavage Architecture</h2>
     <div class="seq-box">
-      <div><strong>5′ Track:</strong> 5′—CTGGAGGACCGTCGCTTGGTGCACCGCGA <span class="guide-tag">${guide.sequence}</span> <span class="cleave-marker">▼ (cut)</span> <span class="pam-tag">${guide.pam}</span> GAGGAGGAGAAGGCGCC—3′</div>
-      <div style="margin-top: 6px; color: #64748b;"><strong>3′ Track:</strong> 3′—GACCTCCTGGCAGCGAACCACGTGGCGCT <span style="background:#e2e8f0; padding:2px 6px; border-radius:4px;">${guide.sequence.split('').reverse().join('')}</span> <span class="cleave-marker">▲</span> <span style="background:#cbd5e1; padding:2px 6px; border-radius:4px;">${guide.pam.split('').reverse().join('')}</span> CTCCTCCTCTTCCGCGG—5′</div>
+      <div><strong>5′ Track:</strong> 5′—CTGGAGGACCGTCGCTTGGTGCACCGCGA <span class="guide-tag">${safeSeq}</span> <span class="cleave-marker">▼ (cut)</span> <span class="pam-tag">${safePam}</span> GAGGAGGAGAAGGCGCC—3′</div>
+      <div style="margin-top: 6px; color: #64748b;"><strong>3′ Track:</strong> 3′—GACCTCCTGGCAGCGAACCACGTGGCGCT <span style="background:#e2e8f0; padding:2px 6px; border-radius:4px;">${complementStrand(safeSeq)}</span> <span class="cleave-marker">▲</span> <span style="background:#cbd5e1; padding:2px 6px; border-radius:4px;">${complementStrand(safePam)}</span> CTCCTCCTCTTCCGCGG—5′</div>
       <div style="margin-top: 8px; font-size: 11px; color: #475569;">
         • <strong>Guide ID:</strong> ${guide.id} &nbsp;|&nbsp;
         • <strong>Genomic Position:</strong> Coordinate ${guide.position?.toLocaleString() ?? "55,249,112"} &nbsp;|&nbsp;
@@ -304,14 +319,22 @@ function ExportPage() {
   useEffect(() => {
     try {
       const storedGene = sessionStorage.getItem("tx_design_gene");
+      const storedSelected = sessionStorage.getItem("tx_selected_guide");
       const storedResult = sessionStorage.getItem("tx_design_result");
       const storedSim = sessionStorage.getItem("tx_simulation_result");
 
       if (storedGene) setGene(storedGene);
-      if (storedResult) {
+      if (storedSelected) {
+        const parsedGuide = JSON.parse(storedSelected) as Guide;
+        setActiveGuide({
+          ...parsedGuide,
+          pam: parsedGuide.pam || "NGG",
+        });
+      } else if (storedResult) {
         const parsed = JSON.parse(storedResult);
         if (parsed.therapeutic_guides?.length > 0) {
-          setActiveGuide(parsed.therapeutic_guides[0]);
+          const g0 = parsed.therapeutic_guides[0] as Guide;
+          setActiveGuide({ ...g0, pam: g0.pam || "NGG" });
         }
       }
       if (storedSim) {
@@ -350,6 +373,9 @@ function ExportPage() {
           description: "Pop-up was blocked; downloaded report file directly. Open to print to PDF.",
         });
       }
+      if (sessionStorage.getItem("tx_design_result")) {
+        updateActiveProject({ status: "Exported" });
+      }
     } catch (e) {
       toast.error("Failed to generate PDF", { description: String(e) });
     }
@@ -364,6 +390,9 @@ function ExportPage() {
     toast.success("CSV file downloaded", {
       description: "Ranked candidate table with primer details saved.",
     });
+    if (sessionStorage.getItem("tx_design_result")) {
+      updateActiveProject({ status: "Exported" });
+    }
   };
 
   const handleExportGenBank = () => {
@@ -480,7 +509,7 @@ ORIGIN
             <div className="grid gap-5 p-5 sm:grid-cols-2 lg:grid-cols-4">
               <Value label="Guide ID" value={activeGuide.id} />
               <Value label="Protospacer (20bp)" value={activeGuide.sequence} mono />
-              <Value label="PAM Sequence" value={activeGuide.pam} mono />
+              <Value label="PAM Sequence" value={activeGuide.pam || "NGG"} mono />
               <Value label="Genomic Target" value={`Exon ${activeGuide.exon} · pos ${activeGuide.position}`} />
             </div>
             <div className="grid gap-5 border-t border-border p-5 sm:grid-cols-4">
@@ -583,8 +612,14 @@ ORIGIN
 
       {/* On-Page Professional Report Preview Modal */}
       {showPreview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-          <div className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          onClick={() => setShowPreview(false)}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between border-b border-border bg-muted/40 px-6 py-4">
               <div className="flex items-center gap-2">
                 <FileText className="size-5 text-primary" />
@@ -594,7 +629,7 @@ ORIGIN
                 <Button size="sm" onClick={handleOpenPdfReport}>
                   <Printer className="size-4" /> Print / Save as PDF
                 </Button>
-                <Button variant="ghost" size="icon" onClick={() => setShowPreview(false)}>
+                <Button variant="ghost" size="icon" aria-label="Close report preview" onClick={() => setShowPreview(false)}>
                   <X className="size-4" />
                 </Button>
               </div>
@@ -608,6 +643,7 @@ ORIGIN
                   primers,
                   protocol: protocolSteps,
                   simulation: simData,
+                  isPreview: true,
                 })}
                 className="h-[650px] w-full rounded border border-border bg-white"
               />

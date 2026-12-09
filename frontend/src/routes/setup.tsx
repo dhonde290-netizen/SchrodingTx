@@ -18,11 +18,9 @@ import {
   Search,
   Sparkles,
   UploadCloud,
-  Wifi,
-  WifiOff,
   X,
 } from "lucide-react";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,6 +32,7 @@ import { ProjectSteps } from "@/components/project-steps";
 import { cn } from "@/lib/utils";
 import { useNcbiGeneSearch, useRunFullCrisprDesign, useCrisprEngineHealth } from "@/hooks/use-crispr";
 import { fetchRemoteSequence, type NcbiGeneResult } from "@/lib/api";
+import { getActiveProject, PROJECT_EVENT, updateActiveProject } from "@/lib/projects";
 
 const searchSchema = z.object({ mode: z.string().optional() });
 
@@ -299,7 +298,7 @@ function SetupPage() {
   const [method, setMethod] = useState<"search" | "paste" | "upload">(
     mode === "import" ? "upload" : "search"
   );
-  const [query, setQuery] = useState("EGFR human");
+  const [query, setQuery] = useState(() => getActiveProject().geneSymbol || "");
   const [selectedGene, setSelectedGene] = useState<NcbiGeneResult | null>(null);
   const [pastedSequence, setPastedSequence] = useState("");
   const [uploadedSequence, setUploadedSequence] = useState<string>("");
@@ -326,6 +325,25 @@ function SetupPage() {
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Reset setup form when a brand-new Draft project is created
+  useEffect(() => {
+    const syncProject = () => {
+      const proj = getActiveProject();
+      if (proj.status === "Draft" && !proj.geneSymbol) {
+        setQuery("");
+        setSelectedGene(null);
+        setPastedSequence("");
+        setUploadedSequence("");
+        setUploadedFileName("");
+        setFileStats(null);
+        setAutoDetectedInfo([]);
+        setMethod("search");
+      }
+    };
+    window.addEventListener(PROJECT_EVENT, syncProject);
+    return () => window.removeEventListener(PROJECT_EVENT, syncProject);
+  }, []);
 
   // Real NCBI gene search
   const { data: searchResults = [], isLoading: isSearching } = useNcbiGeneSearch(
@@ -382,8 +400,35 @@ function SetupPage() {
     });
 
     if (result.ok) {
+      const topGuide = result.data.therapeutic_guides?.[0];
+      const organismLabel =
+        selectedGene?.organism ||
+        (organism === "mouse" ? "Mus musculus" : organism === "rice" ? "Oryza sativa" : "Homo sapiens");
+      const appLabel =
+        application === "knockin"
+          ? "knock-in study"
+          : application === "base"
+          ? "base editing"
+          : application === "prime"
+          ? "prime editing"
+          : "knockout study";
+
       sessionStorage.setItem("tx_design_result", JSON.stringify(result.data));
       sessionStorage.setItem("tx_design_gene", geneSymbol);
+      if (topGuide) {
+        sessionStorage.setItem("tx_selected_guide", JSON.stringify(topGuide));
+      }
+
+      updateActiveProject({
+        name: `${geneSymbol} ${appLabel}`,
+        gene: `${geneSymbol} · ${organismLabel}`,
+        geneSymbol,
+        organism: organismLabel,
+        guidesCount: result.data.therapeutic_guides?.length ?? 0,
+        status: "Analysis ready",
+        designResult: result.data,
+        selectedGuide: topGuide,
+      });
     }
     navigate({ to: "/analysis" });
   };
@@ -542,21 +587,6 @@ function SetupPage() {
         description="Select a trusted reference sequence, upload sequence files from your device, or import from Google Drive / Cloud URL."
       />
       <ProjectSteps current={confirmed ? 1 : 0} />
-
-      {/* Backend health indicator */}
-      <div className="mb-5 flex items-center gap-2 text-xs">
-        {health?.available ? (
-          <span className="flex items-center gap-1.5 text-success">
-            <Wifi className="size-3" />
-            CRISPR Engine connected · {health.model}
-          </span>
-        ) : (
-          <span className="flex items-center gap-1.5 text-destructive">
-            <WifiOff className="size-3" />
-            CRISPR Engine offline — running with local biological surrogate
-          </span>
-        )}
-      </div>
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
         <section className="space-y-5">

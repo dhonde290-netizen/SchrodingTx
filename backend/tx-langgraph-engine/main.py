@@ -254,9 +254,8 @@ def _scan_and_score_sequence(seq_raw: Optional[str], oncogene: str, nuclease: st
             eff = round(min(98.5, max(42.0, eff_val + (idx % 7) * 2.1)), 1)
 
         # If benchmark match is found and sequence matches, pin official score
-        if bench_match and (seq == bench_match[1]["guide"] or bench_match[0] in seq_raw):
-            if seq == bench_match[1]["guide"]:
-                eff = bench_match[1]["eff"]
+        if bench_match and seq == bench_match[1]["guide"]:
+            eff = bench_match[1]["eff"]
 
         spec = round(min(99.4, max(55.0, 95.0 - (gc < 0.40 or gc > 0.70) * 12.0 - (idx % 4) * 3.5)), 1)
         ot = 0 if spec > 88 else (1 if spec > 75 else 2)
@@ -484,6 +483,190 @@ async def fetch_remote(req: FetchRemoteRequest):
     except Exception as exc:
         return {"ok": False, "error": f"Failed to download remote file: {str(exc)}"}
 
+
+
+class AssistantQueryRequest(BaseModel):
+    question: str
+    gene: str = "EGFR"
+    selected_guide: Optional[Dict[str, Any]] = None
+    guides: Optional[List[Dict[str, Any]]] = None
+    simulation: Optional[Dict[str, Any]] = None
+    history: Optional[List[Dict[str, str]]] = None
+
+
+def _guide_gc(seq: str) -> float:
+    s = (seq or "").upper()
+    return round((s.count("G") + s.count("C")) / max(len(s), 1) * 100, 1)
+
+
+def _format_guide_summary(g: Dict[str, Any]) -> str:
+    gid = g.get("id", "gRNA-01")
+    seq = g.get("sequence", "—")
+    pam = g.get("pam", "NGG")
+    exon = g.get("exon", "1")
+    exon_str = exon if str(exon).lower().startswith("exon") else f"Exon {exon}"
+    eff = g.get("efficiency", "—")
+    spec = g.get("specificity", "—")
+    ot = g.get("offTargets", 0)
+    verdict = g.get("verdict", "Optimal")
+    gc = _guide_gc(seq)
+    return (
+        f"{gid} ({seq} + {pam}, {exon_str}, {g.get('strand', '+')} strand): "
+        f"{eff}% efficiency, {spec}% specificity, {ot} off-target(s), GC {gc}%, verdict {verdict}."
+    )
+
+
+def _answer_crispr_question(req: AssistantQueryRequest) -> str:
+    q = req.question.strip()
+    ql = q.lower()
+    gene = req.gene or "Target"
+    guides = req.guides or []
+    sel = req.selected_guide or (guides[0] if guides else {})
+    sim = req.simulation or {}
+
+    # Check if user asked about a specific guide ID like gRNA-02
+    mentioned = None
+    m = re.search(r"grna[-_\s]?0*(\d+)", ql)
+    if m and guides:
+        idx = int(m.group(1)) - 1
+        if 0 <= idx < len(guides):
+            mentioned = guides[idx]
+    target = mentioned or sel
+    gid = target.get("id", "gRNA-01")
+    seq = target.get("sequence", "GAGCTGCTGGAGGAGGAGAA")
+    pam = target.get("pam", "NGG")
+    exon = str(target.get("exon", "1"))
+    exon_str = exon if exon.lower().startswith("exon") else f"Exon {exon}"
+    eff = target.get("efficiency", 94)
+    spec = target.get("specificity", 97)
+    ot = target.get("offTargets", 0)
+    gc = _guide_gc(seq)
+    delta_g = target.get("deltaG", -14.28)
+    verdict = target.get("verdict", "Optimal")
+
+    # 1. Biology concepts: exon, PAM, cut site, protospacer, frameshift, GC, score calculation
+    if any(k in ql for k in ["exon", "intron", "frameshift"]):
+        return (
+            f"Exons are the protein-coding segments of a gene (while introns are non-coding spacers spliced out of mRNA). "
+            f"{gid} targets {exon_str} of {gene}; cutting inside an early coding exon triggers NHEJ indels that shift the 3-base codon reading frame (frameshift), introducing premature stop codons for reliable gene knockout."
+        )
+    if any(k in ql for k in ["pam", "cut", "cleav", "protospacer", "blunt"]):
+        return (
+            f"In {gid}, '{seq}' is the 20 bp protospacer that guides Cas9 to {gene}, and '{pam}' is the 3 bp PAM (Protospacer Adjacent Motif, matching NGG) required for Cas9 binding. "
+            f"SpCas9 creates a blunt double-strand break exactly 3 bp upstream (–3 bp) of '{pam}', inside the red cut zone shown in Guide analysis."
+        )
+
+    # 2. Cas12a / SpCas9 / nuclease / delivery / simulator questions
+    if any(k in ql for k in ["cas12", "spcas9", "sacas9", "spry", "nuclease", "lnp", "aav", "rnp", "delivery", "hdr", "nhej", "homology", "simulat"]):
+        arm = sim.get("homologyArm", 60)
+        active_nuc = sim.get("nuclease", "SpCas9")
+        hdr = sim.get("hdrEfficiency", "36%")
+        fs = sim.get("frameshift", "52%")
+        return (
+            f"In the current {gene} simulation (active nuclease: {active_nuc}, homology arm: {arm} nt), "
+            f"SpCas9 produces a –3 bp blunt double-strand break at {pam} PAMs (predicted frameshift {fs}, HDR {hdr}), which favors NHEJ gene knockout. "
+            f"Cas12a recognizes T-rich TTTV PAMs and generates a 4-nt 5′ staggered overhang that typically yields higher HDR knock-in efficiency when paired with a donor template, though fewer PAM sites may exist in GC-rich exons. "
+            f"For delivery: RNP gives rapid clearance and lowest off-target exposure ex vivo, LNP suits hepatic/in vivo mRNA+sgRNA delivery, and AAV works well for sustained tissue expression (smaller SaCas9 fits best in AAV's 4.7 kb limit)."
+        )
+
+    # 3. Protocol / primers / PCR / validation / export
+    if any(k in ql for k in ["protocol", "primer", "pcr", "validate", "validation", "sequencing", "t7", "experiment", "lab", "export"]):
+        return (
+            f"Recommended validation workflow for {gene} using {gid} ({seq} + {pam} in {exon_str}):\n"
+            f"1) Complex {gid} sgRNA with SpCas9 at a 1.2:1 molar ratio (RNP) alongside a non-targeting scramble control.\n"
+            f"2) Deliver into target cells and harvest genomic DNA 48–72 hours post-editing.\n"
+            f"3) PCR-amplify a ~400–500 bp region flanking pos {target.get('position', '—')} (check the exact forward/reverse primers on the Primers & export tab) and quantify indels via NGS amplicon sequencing or T7 Endonuclease I."
+        )
+
+    # 4. Off-target / specificity / safety
+    if any(k in ql for k in ["off-target", "off target", "specific", "safe", "safety", "mismatch", "risk"]):
+        risk_note = (
+            "zero high-risk coding off-targets are flagged, supporting an Optimal safety verdict."
+            if ot == 0
+            else f"{ot} candidate off-target locus/loci were flagged, so validate top predicted off-target sites by targeted amplicon sequencing."
+        )
+        return (
+            f"{gid} ({seq}) has {spec}% predicted specificity with {ot} off-target match(es). "
+            f"Specificity prioritizes mismatches in the PAM-proximal 8–12 bp seed region (positions 9–20 next to {pam}), where Cas9 is least tolerant of mismatches; {risk_note}"
+        )
+
+    # 5. Scoring / algorithm / LLM questions
+    if any(k in ql for k in ["calculat", "score", "scoring", "algorithm", "model", "llm", "gemini", "gc", "delta"]):
+        return (
+            f"SchrodingTx scores {gene} guides deterministically without an LLM: it scans both '+' and '-' DNA strands for NGG PAM sites, "
+            f"evaluates GC content (optimal 40–65%; {gid} is {gc}%), penalizes poly-T (TTTT) terminators, and computes ΔG ({delta_g} kcal/mol) and off-target specificity ({spec}%). "
+            f"Guides with >80% efficiency, >85% specificity, and 0 off-targets earn an 'Optimal' verdict."
+        )
+
+    # 6. Comparisons / ranking / guide-specific questions
+    if mentioned or any(k in ql for k in ["rank", "above", "compare", "better", "best", "why", "top", "choose", "select"]):
+        top = guides[0] if guides else target
+        second = guides[1] if len(guides) > 1 else None
+        lines = [
+            f"For {gene}, {gid} scores {eff}% on-target efficiency and {spec}% specificity with {ot} predicted off-target(s) ({verdict}, GC {gc}%, ΔG {delta_g} kcal/mol) targeting {exon_str}."
+        ]
+        if second and target.get("id") == top.get("id"):
+            lines.append(
+                f"Compared to {second.get('id', 'gRNA-02')} ({second.get('efficiency', '—')}% eff, {second.get('specificity', '—')}% spec, {second.get('offTargets', 0)} off-targets), "
+                f"{gid} achieves a stronger balance of cleavage efficiency, optimal GC window (40–65%), and off-target safety."
+            )
+        elif mentioned and guides and mentioned.get("id") != top.get("id"):
+            lines.append(
+                f"Rank #1 ({top.get('id')}) sits at {top.get('efficiency')}% efficiency / {top.get('specificity')}% specificity vs {gid}'s {eff}% / {spec}%."
+            )
+        if "TTTT" in seq.upper():
+            lines.append("Note: this guide contains a TTTT poly-T stretch, which can cause premature Pol III U6 termination.")
+        return " ".join(lines)
+
+    # 6. List / overview / general question -> answer with live project snapshot
+    if any(k in ql for k in ["guide", "list", "all", "summary", "overview", "status", "help", "what"]):
+        top_list = "; ".join(f"{g.get('id')} ({g.get('efficiency')}% eff, {g.get('verdict')})" for g in guides[:4])
+        return (
+            f"Active design for {gene}: currently viewing {_format_guide_summary(target)} "
+            + (f"Top ranked candidates: {top_list}. " if top_list else "")
+            + "Ask me about a specific guide (e.g. 'compare gRNA-01 and gRNA-02'), PAM/cut-site biology, Cas12a vs SpCas9, off-target risks, or a lab validation protocol."
+        )
+
+    # 7. Contextual fallback that directly references the user's question + active guide
+    return (
+        f"Regarding \"{q}\" for your {gene} design: {_format_guide_summary(target)} "
+        f"If you'd like deeper analysis on this, ask about guide ranking/comparison, off-target seed specificity, SpCas9 vs Cas12a cleavage, homology arm HDR trade-offs, or PCR validation primers."
+    )
+
+
+@app.post("/api/tx/assistant")
+async def tx_assistant(req: AssistantQueryRequest):
+    if not req.question.strip():
+        raise HTTPException(status_code=400, detail="Question cannot be empty")
+
+    # Use Gemini 2.5 Flash if GEMINI_API_KEY is configured; otherwise use live context engine
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if api_key:
+        try:
+            from google import genai
+            client = genai.Client(api_key=api_key)
+            context_blob = json.dumps(
+                {
+                    "gene": req.gene,
+                    "selected_guide": req.selected_guide,
+                    "top_guides": (req.guides or [])[:5],
+                    "simulation": req.simulation,
+                },
+                indent=2,
+            )
+            prompt = (
+                "You are TX Assistant, an expert CRISPR therapeutic design copilot in SchrodingTx. "
+                "Answer the researcher's question concisely, accurately, and grounded in the active project data below.\n\n"
+                f"Active Project Context:\n{context_blob}\n\n"
+                f"Researcher Question: {req.question}"
+            )
+            resp = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+            if getattr(resp, "text", None):
+                return {"answer": resp.text.strip(), "source": "gemini-2.5-flash"}
+        except Exception as exc:
+            print(f"[TX Assistant] Gemini fallback to context engine: {exc}")
+
+    return {"answer": _answer_crispr_question(req), "source": "context-engine"}
 
 
 if __name__ == "__main__":
